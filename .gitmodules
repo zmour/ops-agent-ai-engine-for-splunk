@@ -1,0 +1,3 @@
+[submodule "ops-agent-ai-for-splunk"]
+	path = ops-agent-ai-for-splunk
+	url = https://github.com/zmour/ops-agent-ai-for-splunk.git

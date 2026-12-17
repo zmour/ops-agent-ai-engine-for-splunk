@@ -1,0 +1,51 @@
+# Ops Agent AI engine: test the server, build its packages, and (manual) push the Docker image to the GitLab registry.
+# The add-on code (engine core and libraries) comes from the ops-agent-ai-for-splunk git submodule.
+
+stages: [test, package, publish]
+
+default:
+  image: python:3.12-slim   # the bundled requests 2.34 needs Python 3.10+
+
+variables:
+  GIT_SUBMODULE_STRATEGY: recursive
+  APP: ops-agent-ai-for-splunk/TA-ops_agent_ai_for_splunk
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+.submodule: &submodule
+  - apt-get update -qq && apt-get install -y -qq git > /dev/null
+  - git submodule sync && git submodule update --init
+
+server-tests:
+  stage: test
+  before_script: *submodule
+  script:
+    - pip install -q pytest
+    - PYTHONPATH=$APP/bin:$APP/lib python -m pytest -q tests
+
+package:
+  stage: package
+  before_script: *submodule
+  script:
+    - apt-get install -y -qq zip > /dev/null
+    - bash scripts/build_server.sh
+  artifacts:
+    paths: [dist/*.tar.gz, dist/*.zip]
+    expire_in: 90 days
+
+docker-image:
+  stage: publish
+  needs: [package]
+  image: docker:27
+  services: [docker:27-dind]
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  script:
+    - VERSION=$(cat $APP/VERSION)
+    - tar -xzf dist/ops-agent-ai-server-$VERSION.tar.gz -C dist
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker build -t "$CI_REGISTRY_IMAGE:$VERSION" -t "$CI_REGISTRY_IMAGE:latest" dist/ops-agent-ai-server-$VERSION
+    - docker push "$CI_REGISTRY_IMAGE:$VERSION"
+    - docker push "$CI_REGISTRY_IMAGE:latest"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
